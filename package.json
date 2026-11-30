@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "prisma generate && tsc",
     "start": "node dist/server.js",
     "prisma:seed": "tsx prisma/seed.ts",
     "test:engine": "tsx src/services/pizzaSplit.engine.spec.ts && tsx src/services/serviceFee.engine.spec.ts",
