@@ -21,10 +21,13 @@ enum EventStatus {
 // Modo da rodada. STANDARD = venda a preço fixo (pastel, fluxo original).
 // PIZZA_SPLIT = racha de pizza (rateio do custo real, descoberto no fim).
 // GENERAL_SPLIT = racha geral (uma compra, valor total conhecido, dividido entre quem entra).
+// BOLAO = bolão (Mega-Sena): cota igual para todos; cada um vota em números e os
+// mais votados vão para a aposta.
 enum EventKind {
   STANDARD
   PIZZA_SPLIT
   GENERAL_SPLIT
+  BOLAO
 }
 
 // Como o valor por pessoa é definido num racha geral. DYNAMIC = cai a cada entrada
@@ -157,6 +160,7 @@ model Event {
   flavors       Flavor[] // sabores extras deste evento (eventId preenchido)
   generalSplit  GeneralSplit? // racha geral (GENERAL_SPLIT): config + estado
   goal          EventGoal? // meta de valor (só encomenda; 1:1)
+  bolao         Bolao? // bolão (BOLAO): config + aposta; 1:1
 
   @@index([typeId])
   @@index([createdByUserId])
@@ -201,6 +205,49 @@ model GeneralSplit {
   createdAt          DateTime  @default(now())
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+// Bolão (BOLAO) — uma linha por evento. Fica fora de `Event` porque estes campos
+// só existem juntos e porque esta linha é o ponto de serialização (SELECT ... FOR
+// UPDATE) de toda escrita do bolão: entrar, trocar números, cancelar e registrar.
+model Bolao {
+  id              String    @id @default(cuid())
+  eventId         String    @unique
+  // Jogo ou concurso, do jeito que o organizador escreveu ("Mega da Virada").
+  gameName        String
+  drawDate        DateTime?
+  // Cota fixa por pessoa, igual para todo mundo: os números não mudam o valor.
+  entryPriceCents Int
+  // Quantos números cada pessoa escolhe ao entrar (é o voto dela). Não muda depois de criar.
+  picksPerPerson  Int       @default(3)
+  // Quantos números vão para a aposta. Depois do registro, vem do tamanho da aposta.
+  numbersToBet    Int       @default(6)
+  // Prêmios estimados (simulador). Decimal porque a Mega da Virada estoura INTEGER em centavos.
+  prizeSena       Decimal?  @db.Decimal(14, 2)
+  prizeQuina      Decimal?  @db.Decimal(14, 2)
+  prizeQuadra     Decimal?  @db.Decimal(14, 2)
+  // Aposta registrada: números finais (ordem crescente) + foto opcional da nota.
+  finalNumbers    Int[]     @default([])
+  receiptUrl      String?
+  betRegisteredAt DateTime?
+  createdAt       DateTime  @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+// Voto de número do bolão: cada participação vota em exatamente `picksPerPerson`
+// números. `createdAt` desempata o ranking (quem votou primeiro), por isso a troca
+// de números preserva a linha dos números mantidos.
+model BolaoPick {
+  id        String   @id @default(cuid())
+  orderId   String
+  number    Int
+  createdAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, number])
+  @@index([orderId])
 }
 
 model Item {
@@ -258,6 +305,7 @@ model Order {
   orderItems  OrderItem[]
   flavorVotes OrderFlavor[] // votos de sabor (racha)
   preferences OrderPreference[] // respostas do formulário (racha)
+  bolaoPicks  BolaoPick[] // votos de número do bolão
 
   @@index([userId])
   @@index([eventId, createdAt])
