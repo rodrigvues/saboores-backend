@@ -14,12 +14,14 @@ class StatsRepository {
    * Linhas de pedidos VÁLIDOS (CONFIRMED ou DELIVERED) — base de
    * estatísticas/ranking (F4.3 RN2). Opcionalmente de um único usuário e/ou
    * dentro de uma janela de tempo (`from` inclusivo, `to` exclusivo — RN-2).
+   * Participação em bolão não pontua no ranking nem nas estatísticas (RB-13).
    */
   async validOrderRows(params: ValidOrderRowsParams = {}) {
     const { userId, from, to } = params;
     return prisma.order.findMany({
       where: {
         status: { in: VALID_ORDER_STATUSES },
+        event: { kind: { not: "BOLAO" } },
         ...(userId ? { userId } : {}),
         ...(from || to
           ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } }
