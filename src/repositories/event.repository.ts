@@ -3,6 +3,21 @@ import { prisma } from "../lib/prisma.js";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
+/** Campos que o PATCH /events/:id grava na própria rodada. */
+export type EventUpdateData = {
+  name?: string;
+  startsAt?: Date;
+  endsAt?: Date;
+  status?: EventStatus;
+  maxFlavorsPerOrder?: number;
+  slicesPerPizza?: number;
+  avgLargePizzaPrice?: number;
+  pixKey?: string;
+  pixQrUrl?: string;
+  hasServiceFee?: boolean;
+  serviceFeePercent?: number | null;
+};
+
 /** Projeção enxuta usada nas listagens (rodadas disponíveis / geridas). */
 const listSelect = {
   id: true,
@@ -128,23 +143,22 @@ class EventRepository {
     });
   }
 
-  async update(
-    id: string,
-    data: {
-      name?: string;
-      startsAt?: Date;
-      endsAt?: Date;
-      status?: EventStatus;
-      maxFlavorsPerOrder?: number;
-      slicesPerPizza?: number;
-      avgLargePizzaPrice?: number;
-      pixKey?: string;
-      pixQrUrl?: string;
-      hasServiceFee?: boolean;
-      serviceFeePercent?: number | null;
-    },
-  ) {
-    return prisma.event.update({ where: { id }, data, select: detailSelect });
+  // `tx` opcional: o bolão grava a rodada dentro do lock dele (fechar/reabrir entradas).
+  async update(id: string, data: EventUpdateData, tx?: Tx) {
+    const client = tx ?? prisma;
+    return client.event.update({ where: { id }, data, select: detailSelect });
+  }
+
+  /** Status atual da rodada; com `tx`, relido dentro da transação de quem chama. */
+  async findStatus(id: string, tx?: Tx): Promise<EventStatus | null> {
+    const client = tx ?? prisma;
+    const event = await client.event.findUnique({ where: { id }, select: { status: true } });
+    return event?.status ?? null;
+  }
+
+  /** Modo da rodada (ou null se não existe), para ramificar sem carregar o detalhe. */
+  async findKindById(id: string) {
+    return prisma.event.findUnique({ where: { id }, select: { id: true, kind: true } });
   }
 
   /** Racha geral — grava `Event.status = CLOSED` na mesma transação do `close`. */

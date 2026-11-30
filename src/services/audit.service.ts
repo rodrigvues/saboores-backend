@@ -25,6 +25,9 @@ export const AuditAction = {
   SPLIT_JOIN: "SPLIT_JOIN",
   SPLIT_SHARE_UPDATE: "SPLIT_SHARE_UPDATE",
   SPLIT_CLOSE: "SPLIT_CLOSE",
+  BOLAO_JOIN: "BOLAO_JOIN",
+  BOLAO_NUMBERS_UPDATE: "BOLAO_NUMBERS_UPDATE",
+  BOLAO_BET_REGISTERED: "BOLAO_BET_REGISTERED",
 } as const;
 
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];

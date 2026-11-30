@@ -5,6 +5,7 @@ import {
   hasMoreThanTwoDecimals,
 } from "../services/serviceFee.engine.js";
 import { generalSplitConfigSchema } from "./generalSplit.schema.js";
+import { bolaoConfigSchema, bolaoUpdateSchema } from "./bolao.schema.js";
 
 const statusSchema = z.enum(["DRAFT", "OPEN", "CLOSED"]);
 
@@ -51,6 +52,8 @@ const extraFlavorSchema = z.object({
  *   obrigatório + taxa de serviço opcional (`hasServiceFee`/`serviceFeePercent`).
  * - PIZZA_SPLIT: **sem** Type; config do motor (`maxFlavorsPerOrder`, `slicesPerPizza`,
  *   `avgLargePizzaPrice`) + PIX obrigatório. Defaults aplicados no service.
+ * - BOLAO: **sem** Type; bloco `bolao` (jogo, cota, números por pessoa, tamanho da
+ *   aposta, prêmios estimados e os números de quem cria) + PIX obrigatório.
  *
  * Validações cruzadas ficam no `superRefine` para mensagens claras por campo.
  */
@@ -60,7 +63,7 @@ export const createEventSchema = z
     startsAt: z.coerce.date(),
     endsAt: z.coerce.date(),
     status: statusSchema.optional(),
-    kind: z.enum(["STANDARD", "PIZZA_SPLIT", "GENERAL_SPLIT"]).default("STANDARD"),
+    kind: z.enum(["STANDARD", "PIZZA_SPLIT", "GENERAL_SPLIT", "BOLAO"]).default("STANDARD"),
     // STANDARD
     typeId: z.string().trim().min(1).optional(),
     newType: newTypeSchema.optional(),
@@ -69,6 +72,8 @@ export const createEventSchema = z
     goal: goalSchema.optional(),
     // GENERAL_SPLIT (racha geral)
     generalSplit: generalSplitConfigSchema.optional(),
+    // BOLAO (bolão)
+    bolao: bolaoConfigSchema.optional(),
     // PIZZA_SPLIT (defaults no service)
     maxFlavorsPerOrder: z.coerce.number().int().optional(),
     slicesPerPizza: z.coerce.number().int().optional(),
@@ -136,6 +141,15 @@ export const createEventSchema = z
       });
     }
 
+    // Dados de bolão fora do bolão não passam calados.
+    if (d.bolao && d.kind !== "BOLAO") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["bolao"],
+        message: "Dados de bolão só se aplicam a rodadas de bolão.",
+      });
+    }
+
     if (d.kind === "PIZZA_SPLIT") {
       if (
         d.maxFlavorsPerOrder !== undefined &&
@@ -167,6 +181,15 @@ export const createEventSchema = z
           code: z.ZodIssueCode.custom,
           path: ["generalSplit"],
           message: "Informe o que vai ser comprado e o valor total.",
+        });
+      }
+    } else if (d.kind === "BOLAO") {
+      // Ramo próprio: o bolão não tem Type, então não pode cair na regra da encomenda.
+      if (!d.bolao) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["bolao"],
+          message: "Informe os dados do bolão: jogo, cota e números.",
         });
       }
     } else {
@@ -203,6 +226,8 @@ export const updateEventSchema = z
       .optional(),
     // Meta de valor: objeto cria/edita, `null` remove (RN-M7/M10).
     goal: goalSchema.nullable().optional(),
+    // Bolão: jogo, sorteio, tamanho da aposta e prêmios (RB-14). Regras no service.
+    bolao: bolaoUpdateSchema.optional(),
   })
   .refine((d) => Object.keys(d).length > 0, {
     message: "Nada para atualizar.",

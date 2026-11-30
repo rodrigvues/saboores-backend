@@ -43,6 +43,8 @@ type OrderBaseRecord = {
   countsTowardGoal?: boolean;
   /** Racha geral: valor devido em centavos. Null fora dele. */
   amountDueCents?: number | null;
+  /** Bolão: números que a pessoa escolheu (votos). Vazio fora dele. */
+  bolaoPicks?: { number: number }[];
   event?: OrderEventRecord;
   orderItems: OrderItemRecord[];
 };
@@ -102,8 +104,10 @@ export type UserOrderDto = {
   confirmedAt: Date | null;
   cancelledAt: Date | null;
   deliveredAt: Date | null;
-  /** Reais. Valor devido da participação de racha geral. Null fora dele. */
+  /** Reais. Valor devido da participação de racha geral (no bolão, a cota). Null fora deles. */
   amountDue: string | null;
+  /** Bolão: os números da pessoa, em ordem crescente. Null nos outros modos. */
+  bolaoNumbers: number[] | null;
   event: {
     id: string;
     title: string;
@@ -324,6 +328,10 @@ export function toUserOrderDto(
     cancelledAt: order.cancelledAt ?? null,
     deliveredAt: order.deliveredAt ?? null,
     amountDue: order.amountDueCents != null ? centsToReais(order.amountDueCents) : null,
+    bolaoNumbers:
+      order.event.kind === "BOLAO"
+        ? (order.bolaoPicks ?? []).map((pick) => pick.number).sort((a, b) => a - b)
+        : null,
     event: {
       id: order.event.id,
       title: order.event.name,

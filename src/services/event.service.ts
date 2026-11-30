@@ -1,5 +1,5 @@
 import { toEventDetailsDto } from "../dtos/event.dto.js";
-import { eventRepository } from "../repositories/event.repository.js";
+import { eventRepository, type EventUpdateData } from "../repositories/event.repository.js";
 import { typeRepository } from "../repositories/type.repository.js";
 import { orderRepository } from "../repositories/order.repository.js";
 import { flavorRepository } from "../repositories/flavor.repository.js";
@@ -13,6 +13,7 @@ import { itemHistoryService } from "./itemHistory.service.js";
 import { sortItemsByUserHistory } from "./itemOrdering.engine.js";
 import { eventGoalService } from "./eventGoal.service.js";
 import { generalSplitService } from "./generalSplit.service.js";
+import { bolaoService } from "./bolao.service.js";
 import { HttpError } from "../utils/http-error.js";
 import type { CreateEventInput, UpdateEventInput } from "../schemas/event.schema.js";
 
@@ -21,7 +22,8 @@ class EventService {
     const events = await eventRepository.findMany();
     const summaries = await pizzaSplitService.attachEstimates(events);
     const withGoals = await eventGoalService.attachGoals(events, summaries);
-    return generalSplitService.attachToSummaries(withGoals, viewerId);
+    const withSplits = await generalSplitService.attachToSummaries(withGoals, viewerId);
+    return bolaoService.attachToSummaries(withSplits, viewerId);
   }
 
   /** Rodadas que o usuário gerencia (ADMIN: todas; ORGANIZER: vinculadas). */
@@ -29,7 +31,8 @@ class EventService {
     const events = await eventRepository.findManagedBy(params);
     const summaries = await pizzaSplitService.attachEstimates(events);
     const withGoals = await eventGoalService.attachGoals(events, summaries);
-    return generalSplitService.attachToSummaries(withGoals, params.userId);
+    const withSplits = await generalSplitService.attachToSummaries(withGoals, params.userId);
+    return bolaoService.attachToSummaries(withSplits, params.userId);
   }
 
   async getEventById(params: { id: string; userId: string }) {
@@ -66,6 +69,12 @@ class EventService {
       dto.generalSplit = await generalSplitService.getBlockForEvent(event.id);
       dto.myParticipation = await generalSplitService.getMyParticipation(event.id, params.userId);
     }
+    if (event.kind === "BOLAO") {
+      // Visto por quem pede: votos, aposta e foto só para participante confirmado (RB-7).
+      const view = await bolaoService.getViewForEvent(event, params.userId);
+      dto.bolao = view.block;
+      dto.myBolaoEntry = view.myEntry;
+    }
     return dto;
   }
 
@@ -73,7 +82,9 @@ class EventService {
    * Cria a rodada. Ramifica por `kind`:
    * - STANDARD: `typeId` existente ou `newType` inline (pastel).
    * - PIZZA_SPLIT: sem Type; config do motor + PIX + sabores extras.
-   * Em ambos, o criador vira ORGANIZER (promovido se for USER).
+   * - GENERAL_SPLIT: sem Type; o racha e a participação do criador.
+   * - BOLAO: sem Type; o bolão e a participação confirmada do criador.
+   * Em todos, o criador vira ORGANIZER (promovido se for USER).
    */
   async create(params: { actorId: string; input: CreateEventInput }) {
     switch (params.input.kind) {
@@ -81,11 +92,58 @@ class EventService {
         return this.createPizza(params.actorId, params.input);
       case "GENERAL_SPLIT":
         return this.createGeneralSplit(params.actorId, params.input);
+      case "BOLAO":
+        return this.createBolao(params.actorId, params.input);
       case "STANDARD":
         return this.createStandard(params.actorId, params.input);
       default:
         throw new HttpError(400, "Tipo de rodada inválido.");
     }
+  }
+
+  private async createBolao(actorId: string, input: CreateEventInput) {
+    const config = input.bolao!; // o zod já garantiu (schema)
+
+    const result = await prisma.$transaction(async (tx) => {
+      const event = await eventRepository.create({
+        name: input.name,
+        typeId: null,
+        kind: "BOLAO",
+        startsAt: input.startsAt,
+        endsAt: input.endsAt,
+        status: input.status,
+        createdByUserId: actorId,
+        pixKey: input.pixKey ?? null,
+        pixQrUrl: input.pixQrUrl ?? null,
+        tx,
+      });
+
+      // O bolão e a participação confirmada de quem cria são do service do bolão (RB-4).
+      await bolaoService.createForEvent({
+        tx,
+        eventId: event.id,
+        creatorUserId: actorId,
+        input: config,
+      });
+
+      await eventOrganizerService.linkOrganizer({
+        eventId: event.id,
+        userId: actorId,
+        grantedBy: actorId,
+        tx,
+      });
+
+      return { event };
+    });
+
+    await auditService.log({
+      actorId,
+      action: AuditAction.EVENT_CREATE,
+      targetId: result.event.id,
+    });
+
+    // O bloco do bolão e a participação de quem cria não estão na projeção do create.
+    return (await this.getEventById({ id: result.event.id, userId: actorId }))!;
   }
 
   private async createGeneralSplit(actorId: string, input: CreateEventInput) {
@@ -322,6 +380,11 @@ class EventService {
       throw new HttpError(400, "Taxa de serviço só se aplica a rodadas de encomenda.");
     }
 
+    // Config do bolão só existe no bolão (RB-14).
+    if (params.input.bolao !== undefined && current.kind !== "BOLAO") {
+      throw new HttpError(400, "Configuração de bolão não se aplica a esta rodada.");
+    }
+
     // Racha geral fechado: PIX e datas não mudam mais (o dinheiro já foi comunicado). INV-A9
     if (
       current.kind === "GENERAL_SPLIT" &&
@@ -354,7 +417,7 @@ class EventService {
       });
     }
 
-    await eventRepository.update(params.eventId, {
+    const eventData: EventUpdateData = {
       name: params.input.name,
       startsAt: params.input.startsAt,
       endsAt: params.input.endsAt,
@@ -368,7 +431,19 @@ class EventService {
       // Desligar a taxa zera o valor guardado (evita "taxa fantasma" ao religar).
       serviceFeePercent:
         params.input.hasServiceFee === false ? null : params.input.serviceFeePercent,
-    });
+    };
+
+    if (current.kind === "BOLAO") {
+      // Fechar/reabrir entradas e o tamanho da aposta seguem a aposta (RB-10/RB-14),
+      // gravados sob o lock do bolão junto com a config dele.
+      await bolaoService.applyEventUpdate({
+        eventId: params.eventId,
+        eventData,
+        config: params.input.bolao,
+      });
+    } else {
+      await eventRepository.update(params.eventId, eventData);
+    }
 
     await auditService.log({
       actorId: params.actorId,
@@ -391,12 +466,15 @@ class EventService {
 
   /** F4.2 — lista mínima de participantes de um evento (apelido + avatar). */
   async getParticipants(eventId: string) {
-    const exists = await eventRepository.existsById(eventId);
-    if (!exists) {
+    const event = await eventRepository.findKindById(eventId);
+    if (!event) {
       throw new HttpError(404, "Evento não encontrado.");
     }
 
-    const rows = await orderRepository.findParticipantsByEventId(eventId);
+    // Bolão: quem ainda não foi confirmado não aparece em lista pública (RB-6).
+    const rows = await orderRepository.findParticipantsByEventId(eventId, {
+      confirmedOnly: event.kind === "BOLAO",
+    });
     return rows.map(({ user }) => ({
       id: user.id,
       displayName: user.displayName ?? `${user.name} ${user.surname}`,

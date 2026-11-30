@@ -5,6 +5,7 @@ import type {
   GeneralSplitBlockDto,
   GeneralSplitParticipationDto,
 } from "./generalSplit.dto.js";
+import type { BolaoBlockDto, BolaoCardDto, BolaoEntryDto } from "./bolao.dto.js";
 
 type EventTypeRef = {
   id: string;
@@ -98,8 +99,13 @@ export type EventSummaryDto = {
   goal: EventGoalDto | null;
   /** Racha geral: dados do card. Null nos outros modos. */
   generalSplit: GeneralSplitBlockDto | null;
-  /** Racha geral: o usuário do token já está dentro. Null quando não se aplica. */
+  /**
+   * Racha geral e bolão: o usuário do token já está dentro (no bolão, pendente ou
+   * confirmado). Null quando não se aplica.
+   */
   viewerIsParticipant: boolean | null;
+  /** Bolão: dados do card (sem votos). Null nos outros modos. */
+  bolao: BolaoCardDto | null;
 };
 
 /** Config + custo do racha (RP3/RP9). Só presente em PIZZA_SPLIT. */
@@ -169,6 +175,10 @@ export type EventDetailsDto = {
   generalSplit: GeneralSplitBlockDto | null;
   /** Racha geral: participação do usuário do token. Null quando não se aplica. */
   myParticipation: GeneralSplitParticipationDto | null;
+  /** Bolão: config + aposta do ponto de vista de quem vê. Null nos outros modos. */
+  bolao: BolaoBlockDto | null;
+  /** Bolão: participação do usuário do token (pendente ou confirmada) ou null. */
+  myBolaoEntry: BolaoEntryDto | null;
 };
 
 export function toEventSummaryDto(
@@ -188,9 +198,10 @@ export function toEventSummaryDto(
     estimatedPerPerson,
     // Preenchido depois por eventGoalService (o progresso é agregado à parte).
     goal: null,
-    // Preenchido depois por generalSplitService.attachToSummaries.
+    // Preenchido depois por generalSplitService/bolaoService.attachToSummaries.
     generalSplit: null,
     viewerIsParticipant: null,
+    bolao: null,
   };
 }
 
@@ -264,8 +275,10 @@ export function toEventDetailsDto(
         : null,
     // Preenchido depois por eventGoalService (o progresso é agregado à parte).
     goal: null,
-    // Preenchidos depois por generalSplitService/eventService no GET /events/:id.
+    // Preenchidos depois por generalSplitService/bolaoService/eventService no GET /events/:id.
     generalSplit: null,
     myParticipation: null,
+    bolao: null,
+    myBolaoEntry: null,
   };
 }

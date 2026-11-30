@@ -3,6 +3,21 @@ import { gmailProvider } from "../lib/email/gmail.provider.js";
 import type { EmailMessage } from "../lib/email/types.js";
 import { RESET_TTL_MINUTES } from "../lib/passwordReset.js";
 
+/** Bolão — números do volante como aparecem na tela: "07 · 23 · 42", em ordem crescente. */
+function formatBolaoNumbers(numbers: number[]): string {
+  return [...numbers]
+    .sort((a, b) => a - b)
+    .map((n) => String(n).padStart(2, "0"))
+    .join(" · ");
+}
+
+/** Bolão — data do sorteio no fuso de Brasília ("31/12/2026, 20:00"). */
+const drawDateFormatter = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  dateStyle: "short",
+  timeStyle: "short",
+});
+
 /**
  * Serviço centralizador de envio de e-mails. Todos os templates do sistema vivem
  * aqui; o "como enviar" fica no transporte (`provider`). Sem credenciais do
@@ -437,6 +452,118 @@ class EmailService {
           <a href="${url}"
              style="display:inline-block;background:#e8590c;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;">
             Ver e pagar
+          </a>
+        </p>
+      </div>
+    `;
+
+    await this.send({ to: params.to, subject, html, text });
+  }
+
+  /**
+   * Bolão — o organizador confirmou o pagamento da cota. A partir daqui os números da
+   * pessoa contam nos votos e ela passa a ver os mais votados e o simulador de prêmio.
+   */
+  async sendBolaoPaymentConfirmed(params: {
+    to: string;
+    name: string;
+    eventName: string;
+    eventId: string;
+    gameName: string | null;
+    amount: string;
+    numbers: number[];
+  }) {
+    const url = `${env.appUrl}/rodadas/${params.eventId}`;
+    const valor = params.amount.replace(".", ",");
+    const numeros = formatBolaoNumbers(params.numbers);
+    const jogo = params.gameName ? ` (${params.gameName})` : "";
+    const subject = `Cota confirmada: ${params.eventName}`;
+    const text = [
+      `Olá, ${params.name}!`,
+      "",
+      `O organizador confirmou o pagamento da sua cota no bolão "${params.eventName}"${jogo}.`,
+      `Cota: R$ ${valor}.`,
+      `Seus números: ${numeros}.`,
+      "",
+      "Agora você já vê os números mais votados e pode simular o prêmio.",
+      "",
+      `Ver o bolão: ${url}`,
+    ].join("\n");
+
+    const html = `
+      <div style="font-family: system-ui, sans-serif; max-width: 480px; margin: 0 auto; color: #1f2933;">
+        <h2 style="color:#2b8a3e;">Sua cota está confirmada</h2>
+        <p>Olá, <strong>${params.name}</strong>! O organizador confirmou o pagamento da sua cota no bolão
+          <strong>${params.eventName}</strong>${jogo}.</p>
+        <p style="font-size:18px;font-weight:700;">Cota: R$ ${valor}</p>
+        <p style="color:#52606d;">Seus números: <strong>${numeros}</strong></p>
+        <p>Agora você já vê os números mais votados e pode simular o prêmio.</p>
+        <p>
+          <a href="${url}"
+             style="display:inline-block;background:#2b8a3e;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;">
+            Ver votos e simular prêmio
+          </a>
+        </p>
+      </div>
+    `;
+
+    await this.send({ to: params.to, subject, html, text });
+  }
+
+  /**
+   * Bolão — a aposta foi registrada (só no primeiro registro). Vai para cada
+   * participante confirmado: os números finais, quantos dos dele entraram e o sorteio.
+   */
+  async sendBolaoBetRegistered(params: {
+    to: string;
+    name: string;
+    eventName: string;
+    eventId: string;
+    gameName: string;
+    drawDate: Date | null;
+    numbers: number[];
+    myNumbers: number[];
+  }) {
+    const url = `${env.appUrl}/rodadas/${params.eventId}`;
+    const numeros = formatBolaoNumbers(params.numbers);
+    const acertos = params.myNumbers.filter((n) => params.numbers.includes(n)).length;
+    const seus =
+      acertos === 0
+        ? "Nenhum dos seus números entrou desta vez, mas a aposta é do grupo todo."
+        : acertos === 1
+          ? "1 dos seus números entrou na aposta."
+          : `${acertos} dos seus números entraram na aposta.`;
+    const sorteio = params.drawDate
+      ? `Sorteio: ${drawDateFormatter.format(params.drawDate)}.`
+      : "";
+    const subject = `Aposta registrada: ${params.eventName}`;
+    const text = [
+      `Olá, ${params.name}!`,
+      "",
+      `A aposta do bolão "${params.eventName}" (${params.gameName}) foi registrada.`,
+      `Números da aposta (${params.numbers.length}): ${numeros}.`,
+      seus,
+      sorteio,
+      "",
+      "Boa sorte, time!",
+      "",
+      `Ver a aposta: ${url}`,
+    ].join("\n");
+
+    const sorteioHtml = sorteio ? `<p style="color:#52606d;">${sorteio}</p>` : "";
+    const html = `
+      <div style="font-family: system-ui, sans-serif; max-width: 480px; margin: 0 auto; color: #1f2933;">
+        <h2 style="color:#2b8a3e;">Aposta registrada</h2>
+        <p>Olá, <strong>${params.name}</strong>! A aposta do bolão
+          <strong>${params.eventName}</strong> (${params.gameName}) foi registrada.</p>
+        <p style="font-size:18px;font-weight:700;">${numeros}</p>
+        <p>${seus}</p>
+        ${sorteioHtml}
+        <p style="font-weight:600;">Boa sorte, time!</p>
+        <p>
+          <a href="${url}"
+             style="display:inline-block;background:#2b8a3e;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600;">
+            Ver a aposta
           </a>
         </p>
       </div>

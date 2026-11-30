@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
-import { ACTIVE_PARTICIPATION_STATUSES } from "../constants/order.js";
+import { ACTIVE_PARTICIPATION_STATUSES, VALID_ORDER_STATUSES } from "../constants/order.js";
 
 /** Participação no racha com votos e respostas (resposta do create/edit). */
 const pizzaParticipationInclude = {
@@ -307,6 +307,11 @@ class OrderRepository {
             },
           },
         },
+        // Bolão — os números da pessoa ("Meus pedidos"). Vazio nos outros modos.
+        bolaoPicks: {
+          select: { number: true },
+          orderBy: { number: "asc" },
+        },
       },
     });
   }
@@ -416,10 +421,13 @@ class OrderRepository {
   /**
    * F4.2 — participantes de um evento (quem pediu). Considera participação ativa
    * (PENDING/CONFIRMED/DELIVERED; exclui cancelados/expirados). Distinto por usuário.
+   * `confirmedOnly` (bolão, RB-6): só quem já teve o pagamento confirmado.
    */
-  async findParticipantsByEventId(eventId: string) {
+  async findParticipantsByEventId(eventId: string, options: { confirmedOnly?: boolean } = {}) {
     return prisma.order.findMany({
-      where: { eventId, status: { in: ACTIVE_PARTICIPATION_STATUSES } },
+      where: options.confirmedOnly
+        ? { eventId, paymentStatus: "PAID", status: { in: VALID_ORDER_STATUSES } }
+        : { eventId, status: { in: ACTIVE_PARTICIPATION_STATUSES } },
       distinct: ["userId"],
       orderBy: { createdAt: "asc" },
       select: {
@@ -541,8 +549,11 @@ class OrderRepository {
             name: true,
             kind: true,
             generalSplit: { select: { purchaseName: true } },
+            bolao: { select: { gameName: true } },
           },
         },
+        // Bolão — os números da pessoa vão no e-mail de cota confirmada.
+        bolaoPicks: { select: { number: true }, orderBy: { number: "asc" } },
         orderItems: {
           select: {
             quantity: true,

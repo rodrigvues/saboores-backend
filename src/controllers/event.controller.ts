@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { eventService } from "../services/event.service.js";
 import { orderService } from "../services/order.service.js";
 import { pizzaSplitService } from "../services/pizzaSplit.service.js";
+import { bolaoService } from "../services/bolao.service.js";
 import {
   createEventSchema,
   registerCostSchema,
@@ -177,6 +178,15 @@ class EventController {
       });
     }
     try {
+      // Bolão: a foto da nota vai com a aposta (chave própria, `uploadBolaoReceipt`).
+      // Recusa antes do upload: daqui ela subiria pública com a chave = id da rodada.
+      if (await bolaoService.isBolao(req.params.id as string)) {
+        throw new HttpError(
+          422,
+          "No bolão, a foto da nota vai junto com o registro da aposta.",
+          "BOLAO_USE_BET_ENDPOINT",
+        );
+      }
       let evidenceUrl: string | null = null;
       if (req.file) {
         evidenceUrl = await uploadEventEvidence({

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { eventController } from "../controllers/event.controller.js";
 import { generalSplitController } from "../controllers/generalSplit.controller.js";
+import { bolaoController } from "../controllers/bolao.controller.js";
 import { organizerController } from "../controllers/organizer.controller.js";
 import { requireAuth } from "../middlewares/requireAuth.js";
 import { requireEventAccess } from "../middlewares/requireEventAccess.js";
@@ -54,6 +55,28 @@ eventRoutes.post(
   requireEventAccess,
   splitWriteLimiter,
   generalSplitController.close,
+);
+
+// Bolão — entrada com os números, troca dos próprios números e registro da aposta.
+// Fechar/reabrir entradas é o PATCH /events/:id (status), e o painel é o /summary.
+eventRoutes.post(
+  "/:id/bolao/join",
+  requireAuth,
+  splitWriteLimiter,
+  bolaoController.join,
+);
+eventRoutes.patch(
+  "/:id/bolao/my-numbers",
+  requireAuth,
+  splitWriteLimiter,
+  bolaoController.myNumbers,
+);
+eventRoutes.post(
+  "/:id/bolao/bet",
+  requireAuth,
+  requireEventAccess,
+  uploadEvidenceMiddleware,
+  bolaoController.registerBet,
 );
 
 // F4.2 — participantes (qualquer autenticado).

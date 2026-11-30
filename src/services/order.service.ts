@@ -16,6 +16,7 @@ import { eventGoalRepository } from "../repositories/eventGoal.repository.js";
 import { eventGoalService } from "./eventGoal.service.js";
 import { isGoalReached, resolveCountsTowardGoal } from "./eventGoal.engine.js";
 import { generalSplitService } from "./generalSplit.service.js";
+import { bolaoService } from "./bolao.service.js";
 import { centsToReais } from "../utils/money.js";
 import { prisma } from "../lib/prisma.js";
 import { flavorRepository } from "../repositories/flavor.repository.js";
@@ -59,12 +60,21 @@ class OrderService {
       );
     }
 
+    // Bolão — mesma lógica: a entrada (com os números) tem rota própria.
+    if (event.kind === "BOLAO") {
+      throw new HttpError(
+        422,
+        "Para entrar no bolão, abra a rodada e escolha seus números por lá.",
+        "BOLAO_USE_JOIN_ENDPOINT",
+      );
+    }
+
     if (event.status !== "OPEN") {
       throw new HttpError(409, "Esta rodada não está aberta para pedidos.");
     }
 
-    // `GENERAL_SPLIT` já saiu pela guarda acima (INV-A3); o `default` é a rede
-    // para um quarto `kind` que um dia entre sem cair calado na encomenda.
+    // `GENERAL_SPLIT` e `BOLAO` já saíram pelas guardas acima (INV-A3); o `default` é
+    // a rede para um próximo `kind` que um dia entre sem cair calado na encomenda.
     switch (event.kind) {
       case "PIZZA_SPLIT":
         return this.createPizzaParticipation(params.userId, event, params.input);
@@ -334,6 +344,10 @@ class OrderService {
     if (config?.kind === "GENERAL_SPLIT") {
       return generalSplitService.getMyParticipation(eventId, userId);
     }
+    // Bolão — a participação tem forma própria (números e votos), não a da pizza.
+    if (config?.kind === "BOLAO") {
+      return bolaoService.getMyEntry(eventId, userId);
+    }
     const order = await orderRepository.findUserParticipationDetail(eventId, userId);
     if (!order) {
       return null;
@@ -383,6 +397,14 @@ class OrderService {
       );
     }
 
+    if (order.event.kind === "BOLAO") {
+      throw new HttpError(
+        403,
+        "No bolão, só o organizador pode tirar alguém.",
+        "BOLAO_SELF_CANCEL_FORBIDDEN",
+      );
+    }
+
     if (order.userId !== userId) {
       throw new HttpError(403, "Você não tem permissão de cancelar esse pedido.");
     }
@@ -427,6 +449,23 @@ class OrderService {
       });
       rankingService.invalidate();
       itemHistoryService.invalidateUser(order.userId);
+      await auditService.log({
+        actorId,
+        action: AuditAction.ORDER_CANCELLED,
+        targetId: id,
+        metadata: { eventId: order.event.id },
+      });
+      return cancelled;
+    }
+
+    // Bolão — também sob o lock dele: nunca quem criou e nunca depois da aposta (RB-12).
+    // Não mexe em ranking nem em vitrine: bolão não pontua e não tem itens.
+    if (order.event.kind === "BOLAO") {
+      const cancelled = await bolaoService.cancelParticipation({
+        eventId: order.event.id,
+        orderId: id,
+        creatorUserId: order.event.createdByUserId,
+      });
       await auditService.log({
         actorId,
         action: AuditAction.ORDER_CANCELLED,
@@ -554,6 +593,19 @@ class OrderService {
           });
           return;
         }
+        // Bolão — cota confirmada: os números passam a contar e a pessoa vê os votos.
+        if (details.event.kind === "BOLAO") {
+          await emailService.sendBolaoPaymentConfirmed({
+            to: details.user.email,
+            name: details.user.name,
+            eventName: details.event.name,
+            eventId: details.event.id,
+            gameName: details.event.bolao?.gameName ?? null,
+            amount: centsToReais(details.amountDueCents ?? 0),
+            numbers: details.bolaoPicks.map((pick) => pick.number),
+          });
+          return;
+        }
         // Total transparente: itens + taxa de serviço (quando o pedido tem).
         const total = details.orderItems
           .reduce(
@@ -600,6 +652,11 @@ class OrderService {
     // Racha geral — painel de fatias e valores devidos por pessoa.
     if (event.kind === "GENERAL_SPLIT") {
       return generalSplitService.getDashboard(eventId);
+    }
+
+    // Bolão — votos, recomendação, pessoas (pendentes inclusive) e a aposta.
+    if (event.kind === "BOLAO") {
+      return bolaoService.getDashboard(eventId);
     }
 
     const orders = await orderRepository.findManyByEventId(eventId);
